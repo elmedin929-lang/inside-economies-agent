@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inside Economies — Business Context Assistant</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+  :root{--navy:#1c2a3a;--navy-2:#334766;--paper:#f6f4ef;--ember:#c4622d;--line:#dcd6c8;--ink:#222;--muted:#6b6f76;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;display:flex;flex-direction:column;height:100vh;}
+  header{background:var(--navy);color:#fff;padding:18px 28px;display:flex;align-items:baseline;gap:14px;border-bottom:3px solid var(--ember);}
+  header .mark{font-family:'Fraunces',serif;font-weight:700;font-size:20px;}
+  header .tag{font-family:'JetBrains Mono',monospace;font-size:11px;color:#b9c2cf;text-transform:uppercase;letter-spacing:.08em;}
+  #chat{flex:1;overflow-y:auto;padding:24px 16px 8px;}
+  .wrap{max-width:760px;margin:0 auto;}
+  .msg{margin-bottom:18px;display:flex;}
+  .msg.user{justify-content:flex-end;}
+  .bubble{max-width:78%;padding:13px 16px;border-radius:3px;line-height:1.5;font-size:15px;white-space:pre-wrap;}
+  .msg.user .bubble{background:var(--navy-2);color:#fff;}
+  .msg.agent .bubble{background:#fff;border:1px solid var(--line);border-left:3px solid var(--ember);}
+  .msg.tool .bubble{background:transparent;border:1px dashed var(--line);color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:12px;padding:8px 12px;}
+  table.cmp{border-collapse:collapse;width:100%;margin-top:6px;font-size:13px;}
+  table.cmp th,table.cmp td{border:1px solid var(--line);padding:6px 9px;text-align:left;}
+  table.cmp th{background:var(--paper);font-family:'JetBrains Mono',monospace;font-weight:500;text-transform:uppercase;font-size:11px;}
+  #composer{border-top:1px solid var(--line);background:var(--paper);padding:14px 16px 18px;}
+  #composer .wrap{display:flex;gap:8px;}
+  #qinput{flex:1;padding:12px 14px;border:1px solid var(--navy-2);border-radius:2px;font-size:15px;background:#fff;}
+  #send{background:var(--ember);color:#fff;border:none;padding:0 22px;font-weight:600;font-size:14px;cursor:pointer;border-radius:2px;}
+  #send:disabled{opacity:.5;cursor:default;}
+  .hint{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--muted);margin-top:8px;text-align:center;}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+  .chip{border:1px solid var(--navy-2);color:var(--navy-2);background:#fff;padding:6px 11px;font-size:12px;border-radius:20px;cursor:pointer;}
+  .chip:hover{background:var(--navy-2);color:#fff;}
+  .data-flag{color:var(--ember);font-weight:600;}
+</style>
+</head>
+<body>
+<header>
+  <div class="mark">Inside Economies</div>
+  <div class="tag">Business Context Assistant</div>
+</header>
+<div id="chat"><div class="wrap" id="chatwrap"></div></div>
+<div id="composer">
+  <div class="wrap">
+    <input id="qinput" type="text" placeholder="Ask: VAT in Albania? Compare Albania vs Germany?" />
+    <button id="send">Ask</button>
+  </div>
+  <div class="chips">
+    <div class="chip" data-q="What is the VAT rate in Albania?">VAT in Albania</div>
+    <div class="chip" data-q="Compare Albania and Germany for a foreign investor">Compare Albania vs Germany</div>
+    <div class="chip" data-q="Calculate net salary in Albania for €1000 gross">Salary calc</div>
+    <div class="chip" data-q="Save my opinion: Albania has strong tourism potential.">Save an opinion</div>
+  </div>
+</div>
+<script>
+const chatwrap = document.getElementById('chatwrap');
+let history = [];
+
+function addBubble(role, html){
+  const m=document.createElement('div'); m.className='msg '+role;
+  const b=document.createElement('div'); b.className='bubble'; b.innerHTML=html;
+  m.appendChild(b); chatwrap.appendChild(m);
+  document.getElementById('chat').scrollTop=999999;
+  return b;
+}
+function renderTable(rows){
+  if(rows.error) return `<span class="data-flag">${rows.error}</span>`;
+  const cols=Object.keys(rows[0]);
+  let h='<table class="cmp"><tr>'+cols.map(c=>`<th>${c.replace(/_/g," ")}</th>`).join('')+'</tr>';
+  rows.forEach(r=>{h+='<tr>'+cols.map(c=>`<td>${r[c]}</td>`).join('')+'</tr>';});
+  return h+'</table>';
+}
+
+async function ask(question){
+  addBubble('user', question);
+  history.push({role:"user", content: question});
+  const sendBtn=document.getElementById('send'); sendBtn.disabled=true;
+  const thinking=addBubble('tool','Agent thinking…');
+  try{
+    const r = await fetch('/api/chat', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({history})
+    });
+    const data = await r.json();
+    if(data.error) throw new Error(data.error);
+    history = data.history;
+    (data.toolLog||[]).forEach(t=>{
+      thinking.innerHTML += `<br>→ tool: ${t.name}(${JSON.stringify(t.input)})`;
+      if(t.name==='compare_countries' && Array.isArray(t.result)){
+        addBubble('agent', renderTable(t.result));
+      }
+    });
+    thinking.remove();
+    const textBlock = data.content.find(b=>b.type==='text');
+    addBubble('agent', (textBlock?textBlock.text:'(no response)').replace(/\n/g,'<br>'));
+  }catch(err){
+    thinking.remove();
+    addBubble('agent', `<span class="data-flag">Error:</span> ${err.message}`);
+  }
+  sendBtn.disabled=false;
+}
+
+document.getElementById('send').addEventListener('click', ()=>{
+  const inp=document.getElementById('qinput');
+  if(inp.value.trim()){ ask(inp.value.trim()); inp.value=''; }
+});
+document.getElementById('qinput').addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('send').click(); });
+document.querySelectorAll('.chip').forEach(chip=> chip.addEventListener('click', ()=> ask(chip.dataset.q)));
+
+addBubble('agent', "Hi — I'm the Inside Economies assistant. Albania is fully loaded; other countries are being added. Ask me anything.");
+</script>
+</body>
+</html>
